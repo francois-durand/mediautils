@@ -19,7 +19,9 @@ The alarms (:func:`shot_alarms`), on the pictures of each shot (named keypoints 
 - **heads**: a head too close to the top edge, or too much air above the heads;
 - **margins**: empty space on one side of a group; a person alone off-centre; a wide
   shot with too large a margin;
-- **people cut**: someone cut in two by an edge, or a body without its head in the frame;
+- **people cut**: someone of the shot cut in two by an edge; the *head* of a neighbour cut
+  by an edge (their body cut is no alarm: the naive framing decides, rule 3.3, 2026-12-04);
+  a body without its head in the frame;
   someone the shot shows going a little out of it, if only for one picture (the margin
   must hold the people during the whole shot);
 - **the singer**: singing near an edge and turned towards it; not in the picture while
@@ -106,10 +108,9 @@ class Thresholds:
         An edge falls on someone, who keeps between these shares of their width in the
         frame.
     cut_alone : tuple[float, float]
-        The same for a neighbour in a shot of one person: a small piece of them is
-        accepted (rule 3.1, « tant pis »); from a third, the intention of the shot gets
-        ambiguous (« le cul entre deux chaises »). Calibrated on *People have the power*
-        (2026-11-08), where the shots on Fanfan alone always showed a bit of Thomas.
+        The same for a neighbour in a shot of one person, used only when their head is
+        unknown (places of a catalogue); otherwise only a neighbour's head cut by an edge
+        sounds (2026-12-04). A small piece of them is accepted (rule 3.1, « tant pis »).
     singer_edge : float
         Room in front of the singer's face (from the side of his head to the edge he
         is turned towards) under this share of the frame width. 4 % only caught a face
@@ -206,7 +207,7 @@ def _badness(msg: str, v: float) -> float:
     """How bad a problem of a picture is, from its value (larger = worse)."""
     if "bord haut" in msg:
         return -v  # the higher the head, the worse
-    if "coupé par un bord" in msg:
+    if "par un bord" in msg:
         return 0.5 - abs(v - 0.5)  # cut in the middle is the worst
     return abs(v)
 
@@ -305,14 +306,32 @@ def _checks(name, rect, boxes, wanted, th, singer=None, singing=False):
     for n, b in boxes.items():
         if tight and n in wanted:
             continue
-        # on a shot of one person, a small piece of a neighbour is accepted (rule 3.1)
-        lo, hi = th.cut_alone if len(wanted) == 1 and n not in wanted else th.cut
-        for edge, left in ((fx0, True), (fx1, False)):
-            if b[0] < edge < b[2]:
-                inside = (b[2] - edge if left else edge - b[0]) / (b[2] - b[0])
-                if lo < inside < hi:
-                    out.append(("coupé", f"{n} coupé par un bord", inside))
-                    break
+        kp = b[4]
+        hx, ey = head_x(kp), eyes_y(kp)
+        if n not in wanted and hx is not None and ey is not None:
+            # a neighbour: only their head cut by an edge sounds. The naive framing decides;
+            # a neighbour's body cut, even largely, never justifies moving the subject off
+            # centre (rule 3.3; Fanfan, 2026-12-04: on *Mardy Bum* v04, an alarm « Andrea
+            # coupé (79 %) » had Mathieu pushed to a third of his own shot)
+            s = head_scale(kp)
+            if fy0 < ey < fy1:
+                for edge, left in ((fx0, True), (fx1, False)):
+                    if hx - s < edge < hx + s:
+                        inside = ((hx + s - edge) if left else (edge - hx + s)) / (
+                            2 * s
+                        )
+                        out.append(("coupé", f"tête de {n} coupée par un bord", inside))
+                        break
+        else:
+            # people of the shot; a neighbour whose head is unknown (places of a catalogue):
+            # their body, a small piece of it accepted on a shot of one person (rule 3.1)
+            lo, hi = th.cut_alone if len(wanted) == 1 and n not in wanted else th.cut
+            for edge, left in ((fx0, True), (fx1, False)):
+                if b[0] < edge < b[2]:
+                    inside = (b[2] - edge if left else edge - b[0]) / (b[2] - b[0])
+                    if lo < inside < hi:
+                        out.append(("coupé", f"{n} coupé par un bord", inside))
+                        break
         # someone the shot shows (everybody on the wide shot) going a little past a side
         # edge, if only for one picture: the margin must hold them during the whole shot
         if n in (boxes if base == WIDE else wanted) and not (tight and n in wanted):
@@ -320,7 +339,6 @@ def _checks(name, rect, boxes, wanted, th, singer=None, singing=False):
             if th.cut[1] <= inside < th.leaves:
                 side = "gauche" if b[0] < fx0 else "droit"
                 out.append(("sort", f"{n} sort du cadre (bord {side})", 1 - inside))
-        kp = b[4]
         if seen(kp, 5) and seen(kp, 6) and fx0 < shoulders_x(kp) < fx1:
             sy = (kp[5][1] + kp[6][1]) / 2
             hx, ey = head_x(kp), eyes_y(kp)

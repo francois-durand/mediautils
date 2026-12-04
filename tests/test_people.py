@@ -436,6 +436,22 @@ def test_shot_alarms():
     assert not any("déplacé" in a.message for a in moved)
 
 
+def test_shot_alarms_neighbour_cut():
+    # a shot of M: the body of the neighbour A cut by the left edge is no alarm (the naive
+    # framing decides, rule 3.3), only A's head cut by it
+    framings = {"M": ("C", 1000, 450, 3.0)}  # frame x 680-1320, y 270-630
+
+    def cuts(xa):
+        rows = [[{**body(xa), "name": "A"}, {**body(1000), "name": "M"}]] * 4
+        alarms = shot_alarms(
+            plan([(0, "M")], 2), framings, frames_of(*rows), ["A", "M"]
+        )
+        return [a.message.split(" (")[0] for a in alarms if a.kind == "coupé"]
+
+    assert cuts(780) == []  # body 620-940 (81 % inside), head 740-820: whole
+    assert cuts(700) == ["tête de A coupée par un bord"]  # head 660-740
+
+
 def test_shot_alarms_singer_at_the_edge():
     f = body(1000)
     f["kp"][0][0] = 975  # turned to the left of the picture

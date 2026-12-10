@@ -423,6 +423,54 @@ def test_shot_alarms():
         guitarists=("T",),
     )
     assert any("mains de T" in a.message for a in hands)
+
+
+def test_shot_alarms_skull_top():
+    """A top of the skull given from outside (a silhouette) replaces the estimate from
+    the eyes in the head alarms."""
+    from mediautils.catalogue import framing_rect
+
+    rows = [[{**body(1000), "name": "F"}] for _ in range(4)]
+    frames = frames_of(*rows)
+    est = head_top(rows[0][0]["kp"])
+    # a frame whose top edge is 10 px above the estimated skull: too close
+    zoom = 2.0
+    cy = est - 10 + 1080 / zoom / 2
+    framings = {"F": ("C", 1000, cy, zoom)}
+    fy0 = framing_rect(framings["F"])[1]
+    assert abs(fy0 - (est - 10)) < 1e-6
+    shots = plan([(0, "F")], 2)
+
+    def head(alarms):
+        return {a.message.split(" (")[0] for a in alarms if a.kind == "tête"}
+
+    assert head(shot_alarms(shots, framings, frames, ["F"])) == {
+        "tête de F trop près du bord haut"
+    }
+    # the silhouette says the skull is 25 px lower: no alarm
+    lower = shot_alarms(shots, framings, frames, ["F"], skull_top=lambda t, n: est + 25)
+    assert head(lower) == set()
+    # higher than the edge: cut; on half the pictures only, still flagged (share 30 %)
+    cut = shot_alarms(
+        shots,
+        framings,
+        frames,
+        ["F"],
+        skull_top=lambda t, n: fy0 - 5 if t < 1 else None,
+    )
+    assert "tête de F coupée par le bord haut" in head(cut)
+    # unknown everywhere (None): the estimate, as without the parameter
+    same = shot_alarms(shots, framings, frames, ["F"], skull_top=lambda t, n: None)
+    assert head(same) == {"tête de F trop près du bord haut"}
+    # 50 px lower (above the eyes, which still bound the top): too much air for 8 %
+    th = Thresholds(air=0.08)
+    assert "trop d'air" not in str(
+        shot_alarms(shots, framings, frames, ["F"], thresholds=th)
+    )
+    air = shot_alarms(
+        shots, framings, frames, ["F"], thresholds=th, skull_top=lambda t, n: est + 50
+    )
+    assert head(air) == {"trop d'air au-dessus des têtes"}
     moving = frames_of(
         *([[{**body(700), "name": "T"}]] * 8 + [[{**body(1100), "name": "T"}]] * 2)
     )

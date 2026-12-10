@@ -234,12 +234,16 @@ def plan(shots: list[tuple[float, str]], end: float) -> list[tuple[float, float,
     ]
 
 
-def _boxes(frame, extend):
-    """Named bodies of a picture: name -> (x0, top, x1, bottom, keypoints)."""
+def _boxes(frame, extend, skull_top=None):
+    """Named bodies of a picture: name -> (x0, top, x1, bottom, keypoints); the top of
+    the skull from ``skull_top(t, name)`` when it gives one, else from the eyes."""
     out = {}
     for p in frame["people"]:
         name = p.get("name")
-        box = body_box(p["kp"])
+        skull = (
+            None if skull_top is None or name is None else skull_top(frame["t"], name)
+        )
+        box = body_box(p["kp"], skull)
         if name is None or box is None:
             continue
         e = extend.get(name, Extent())
@@ -380,6 +384,7 @@ def shot_alarms(
     offset: float = 0.0,
     thresholds: Thresholds | None = None,
     variants: dict[str, list[tuple[float, float]]] | None = None,
+    skull_top: Callable[[float, str], float | None] | None = None,
 ) -> list[Alarm]:
     """Alarms of a montage, shot by shot.
 
@@ -427,6 +432,17 @@ def shot_alarms(
         elsewhere: ``name -> [(start, end)]`` (times of the pictures), for the framings
         named ``"<framing> (<name>)"``. Whether someone moved is judged against their
         usual place in these parts (else in the whole song).
+    skull_top : callable, optional
+        ``skull_top(t, name)``: top of the skull of `name` on the picture of time `t`
+        (``frame["t"]``, the time of the pictures, before `offset`), in pixels of the
+        picture, or None where it is not known. Given, it replaces the estimate from the
+        eyes, ears and nose (:func:`mediautils.pose.head_top`) in the box of the person,
+        hence in the alarms « tête trop près du bord haut », « tête coupée par le bord
+        haut » and « trop d'air au-dessus des têtes ». The estimate puts the top up to
+        25 px too high when the head leans or looks up; the top of the person's
+        silhouette above their head (segmentation of the whole picture) is right. A seen
+        keypoint higher than it (a raised hand) still sets the top of the box, as with
+        the estimate. Without it, nothing changes.
 
     Returns
     -------
@@ -473,7 +489,7 @@ def shot_alarms(
         singing = bool(singer and sings and sings(start, end) > th.sings)
         found, pics = {}, {}
         for k in ks:
-            boxes = _boxes(frames[k], extend)
+            boxes = _boxes(frames[k], extend, skull_top)
             probs = _checks(name, rect, boxes, wanted, th, singer, singing)
             for n in wanted:
                 if n not in boxes:

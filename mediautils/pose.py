@@ -443,13 +443,28 @@ def head_x(kp: list) -> float | None:
     return (kp[NOSE][0] + float(np.mean(ears))) / 2 if ears else float(kp[NOSE][0])
 
 
-def body_box(kp: list) -> tuple[float, float, float, float] | None:
+def body_box(
+    kp: list, skull: float | None = None
+) -> tuple[float, float, float, float] | None:
     """``(x0, top, x1, bottom)`` of a body from its keypoints: from the top of the skull
-    to the lowest seen point, between the extreme seen points (without the instrument)."""
+    to the lowest seen point, between the extreme seen points (without the instrument).
+
+    `skull` is the top of the skull when it is known otherwise (pixels, e.g. the top of
+    the person's silhouette above their head); else it is estimated from the eyes
+    (:func:`head_top`). A seen keypoint higher than the skull (a raised hand) still sets
+    the top.
+
+    >>> head = [[500, 300, 0.9], [490, 290, 0.9], [510, 290, 0.9], [0, 0, 0], [0, 0, 0]]
+    >>> kp = head + [[400, 400, 0.9], [600, 400, 0.9]] + [[0, 0, 0]] * 10
+    >>> body_box(kp)
+    (400.0, 215.0, 600.0, 400.0)
+    >>> body_box(kp, skull=240)
+    (400.0, 240.0, 600.0, 400.0)
+    """
     pts = [p for p in kp if p[2] > SEEN]
     if not pts:
         return None
-    top = head_top(kp)
+    top = head_top(kp) if skull is None else skull
     ys = [p[1] for p in pts]
     return (
         float(min(p[0] for p in pts)),

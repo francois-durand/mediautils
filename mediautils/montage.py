@@ -45,6 +45,14 @@ OTHERS = {
 class MltClock:
     """Conversion between MLT clock strings (``"HH:MM:SS.mmm"``) and frames.
 
+    melt reads a clock string as the hours and minutes **truncated** to whole frames,
+    plus the seconds **rounded** to the nearest frame (measured with Shotcut's melt,
+    2026-12: an entry ending at ``"00:04:01.969"`` at 59.94 fps ends on frame 14503,
+    not 14504 as rounding the whole time would give). Strings are written the same way,
+    so that melt reads back exactly the frame meant: rounding the minutes instead lost
+    the last frame of a project four minutes long (a black frame at the end of the
+    export).
+
     Parameters
     ----------
     fps : float
@@ -59,23 +67,36 @@ class MltClock:
         '00:00:25.042'
         >>> clock.string(clock.frames("00:04:29.630"))
         '00:04:29.630'
+        >>> clock.frames("00:04:01.969"), clock.string(14504)
+        (14503, '00:04:01.985')
+        >>> all(clock.frames(clock.string(n)) == n for n in range(0, 40000, 7))
+        True
     """
 
     def __init__(self, fps: float):
         self.fps = fps
 
+    def _minute(self, m: int) -> int:
+        """Frame melt gives to ``m`` whole minutes (truncated)."""
+        return math.floor(self.fps * 60 * m)
+
     def frames(self, s: str) -> int:
-        """Number of frames of a clock string."""
+        """Number of frames of a clock string, read as melt reads it."""
         h, m, sec = s.split(":")
-        return round(self.fps * (int(h) * 3600 + int(m) * 60 + float(sec)))
+        return self._minute(int(h) * 60 + int(m)) + round(self.fps * float(sec))
 
     def string(self, frames: int) -> str:
-        """Clock string of a number of frames (as MLT writes it)."""
-        hours = int(frames / (self.fps * 3600))
-        frames -= round(hours * 3600 * self.fps)
+        """Clock string of a number of frames, read back by melt as exactly this frame."""
+        # a source starting before the project: seconds only, as before
+        if frames < 0:
+            return f"00:00:{frames / self.fps:06.3f}"
         mins = int(frames / (self.fps * 60))
-        frames -= round(mins * 60 * self.fps)
-        return f"{hours:02d}:{mins:02d}:{frames / self.fps:06.3f}"
+        while self._minute(mins + 1) <= frames:
+            mins += 1
+        while mins and self._minute(mins) > frames:
+            mins -= 1
+        rest = frames - self._minute(mins)
+        return f"{mins // 60:02d}:{mins % 60:02d}:{rest / self.fps:06.3f}"
 
 
 def _prop(el, name):

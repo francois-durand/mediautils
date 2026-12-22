@@ -397,6 +397,16 @@ def base_name(name: str) -> str:
     return _SUFFIX.sub("", name).strip()
 
 
+def is_wide(name: str) -> bool:
+    """Whether a framing is the wide shot (everybody), called ``"large"`` by
+    :func:`catalogue` and ``"Plan large"`` in the montages.
+
+    >>> is_wide("large"), is_wide("Plan large (109.1)"), is_wide("Fanfan")
+    (True, True, False)
+    """
+    return base_name(name).lower() in (WIDE, f"plan {WIDE}")
+
+
 def variant_name(name: str, t: float) -> str:
     """Name of the variant of a framing for the shot that starts at `t` (seconds).
 
@@ -415,13 +425,15 @@ def intended(name: str, order: list[str]) -> list[str]:
     (['Fanfan', 'Laetitia', 'Andrea'], ['Laetitia'])
     >>> intended("large", order) == order, intended("public", order)
     (True, [])
+    >>> intended("Plan large (109.1)", order) == order
+    True
     """
     base = base_name(name)
     for word in (VERY_TIGHT, TIGHT):
         if base.endswith(" " + word):
             base = base[: -len(word) - 1]
             break
-    if base == WIDE:
+    if is_wide(base):
         return list(order)
     ends = base.split("-")
     if not all(e in order for e in ends):

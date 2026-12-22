@@ -58,11 +58,11 @@ import numpy as np
 from mediautils.catalogue import (
     TIGHT,
     VERY_TIGHT,
-    WIDE,
     Extent,
     base_name,
     framing_rect,
     intended,
+    is_wide,
 )
 from mediautils.framing import Person
 from mediautils.identify import who
@@ -90,6 +90,12 @@ class Thresholds:
     ----------
     head_top : float
         A head closer than this to the top edge (share of the frame height).
+    graze : float
+        A head closer than this to the top edge, or cut by it, sounds even for one
+        picture, where the skull is measured (`skull_top`): neither the estimate from
+        the eyes nor a raised hand is sure enough for that. (*Are you gonna go my way*,
+        2026-12-21: 0.8 % on one picture, at the start of a held note, « ça rase un peu
+        le crâne au début ».)
     air : float
         More air than this above the highest head (share of the frame height). 18 % was
         too lenient: « pas besoin d'autant de marge au-dessus de la tête » (Fanfan, *A
@@ -150,6 +156,7 @@ class Thresholds:
     """
 
     head_top: float = 0.04
+    graze: float = 0.02
     air: float = 0.13
     wide_air: float = 0.18
     group_side: float = 0.12
@@ -275,14 +282,14 @@ def _checks(name, rect, boxes, wanted, th, singer=None, singing=False):
             out.append(("tête", f"tête de {n} coupée par le bord haut", (t - fy0) / fh))
         elif (t - fy0) / fh < th.head_top:
             out.append(("tête", f"tête de {n} trop près du bord haut", (t - fy0) / fh))
-    base = base_name(name)
-    air = th.wide_air if base == WIDE else th.air
+    base, wide = base_name(name), is_wide(name)
+    air = th.wide_air if wide else th.air
     if tops and (min(tops.values()) - fy0) / fh > air:
         out.append(
             ("tête", "trop d'air au-dessus des têtes", (min(tops.values()) - fy0) / fh)
         )
     group = [n for n in wanted if n in shown]
-    if base == WIDE:
+    if wide:
         group = list(shown)
     if group:
         # empty space: up to the first thing seen on that side (a neighbour in the frame
@@ -290,7 +297,7 @@ def _checks(name, rect, boxes, wanted, th, singer=None, singing=False):
         seen_ = [b for b in boxes.values() if b[2] > fx0 and b[0] < fx1 and b[1] < fy1]
         left = (min(max(b[0], fx0) for b in seen_) - fx0) / fw
         right = (fx1 - max(min(b[2], fx1) for b in seen_)) / fw
-        if base == WIDE:
+        if wide:
             limit = th.wide_side
         elif len(wanted) > 1:
             limit = th.group_side
@@ -338,7 +345,7 @@ def _checks(name, rect, boxes, wanted, th, singer=None, singing=False):
                         break
         # someone the shot shows (everybody on the wide shot) going a little past a side
         # edge, if only for one picture: the margin must hold them during the whole shot
-        if n in (boxes if base == WIDE else wanted) and not (tight and n in wanted):
+        if n in (boxes if wide else wanted) and not (tight and n in wanted):
             inside = _inside(b, rect)
             if th.cut[1] <= inside < th.leaves:
                 side = "gauche" if b[0] < fx0 else "droit"
@@ -442,7 +449,13 @@ def shot_alarms(
         25 px too high when the head leans or looks up; the top of the person's
         silhouette above their head (segmentation of the whole picture) is right. A seen
         keypoint higher than it (a raised hand) still sets the top of the box, as with
-        the estimate. Without it, nothing changes.
+        the estimate. With it, a head cut by the top edge or grazing it
+        (:attr:`Thresholds.graze`) sounds even for one picture. Without it, nothing
+        changes. **Give it whenever the silhouettes are there**: on two songs of November
+        2026, « trop d'air » sounded on 24 shots with the estimate and on 9 with it.
+        (Judging the air only when the highest head is up, tried on 2026-12-22, silenced
+        the one right alarm: that shot had 10.3 % then, and twelve good ones 10.3 to
+        10.6 %.)
 
     Returns
     -------
@@ -483,13 +496,18 @@ def shot_alarms(
         usual = usuals.get(variant.group(1) if variant else None, usuals[None])
         framing = framings.get(name, ("?", W / 2, H / 2, 1.0))
         rect = framing_rect(framing)
-        fw = rect[2] - rect[0]
+        fw, fh = rect[2] - rect[0], rect[3] - rect[1]
         wanted = intended(name, order)
         ks = np.flatnonzero((times >= start) & (times < end))
         singing = bool(singer and sings and sings(start, end) > th.sings)
         found, pics = {}, {}
+        grazed = set()  # (person, time): their measured skull at the top edge
         for k in ks:
             boxes = _boxes(frames[k], extend, skull_top)
+            for n in boxes if skull_top else ():
+                y = skull_top(frames[k]["t"], n)
+                if y is not None and (y - rect[1]) / fh < th.graze:
+                    grazed.add((n, float(times[k])))
             probs = _checks(name, rect, boxes, wanted, th, singer, singing)
             for n in wanted:
                 if n not in boxes:
@@ -543,7 +561,14 @@ def shot_alarms(
                 )
             )
         for (kind, msg), vs in found.items():
-            if len(vs) >= (1 if kind == "sort" else max(1, th.share * len(ks))):
+            once = kind == "sort" or (
+                kind == "tête"
+                and any(
+                    msg.startswith(f"tête de {n} ") and t in pics[kind, msg]
+                    for n, t in grazed
+                )
+            )
+            if len(vs) >= (1 if once else max(1, th.share * len(ks))):
                 share = len(vs) / len(ks)
                 alarms.append(
                     Alarm(
@@ -651,7 +676,7 @@ def _chain_alarms(shots, framings, order, th):
                     f"deux cadrages trop proches (mêmes personnes, zoom x{ratio:.2f})",
                 )
             )
-        elif WIDE not in (base_name(a), base_name(b)) and _iou(fa, fb) > th.iou:
+        elif not (is_wide(a) or is_wide(b)) and _iou(fa, fb) > th.iou:
             out.append(
                 Alarm(
                     t,

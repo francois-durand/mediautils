@@ -471,6 +471,29 @@ def test_shot_alarms_skull_top():
         shots, framings, frames, ["F"], thresholds=th, skull_top=lambda t, n: est + 50
     )
     assert head(air) == {"trop d'air au-dessus des têtes"}
+    # the measured skull grazes the edge on one picture out of ten: flagged; not with the
+    # estimate alone, nor for a hand raised above the frame on that picture
+    fh = 1080 / zoom
+    rows = [[{**body(1000), "name": "F"}] for _ in range(10)]
+    ten, shot = frames_of(*rows), plan([(0, "F")], 5)
+
+    def graze(share, frames=ten):
+        top = fy0 + share * fh
+        return shot_alarms(
+            shot,
+            framings,
+            frames,
+            ["F"],
+            skull_top=lambda t, n: top if t == 0.5 else fy0 + 0.08 * fh,
+        )
+
+    (a,) = [a for a in graze(0.01) if a.kind == "tête"]
+    assert a.message == "tête de F trop près du bord haut (10% des images)"
+    assert a.worst == 0.5
+    assert head(graze(0.03)) == set()  # close, for a moment only
+    rows[1] = [{**body(1000), "name": "F"}]
+    rows[1][0]["kp"][9] = [1000, fy0 - 20, 0.9]
+    assert head(graze(0.08, frames_of(*rows))) == set()
     moving = frames_of(
         *([[{**body(700), "name": "T"}]] * 8 + [[{**body(1100), "name": "T"}]] * 2)
     )
@@ -482,6 +505,26 @@ def test_shot_alarms_skull_top():
         [(4.0, 5.0, "T (fin)")], framings, moving, ["T"], variants={"fin": [(4.0, 5.0)]}
     )
     assert not any("déplacé" in a.message for a in moved)
+
+
+def test_shot_alarms_wide_shot_of_a_montage():
+    """The wide shot is called « Plan large (109.1) » in the montages: same checks as
+    ``large`` (its own air and margins, everybody expected, no chaining alarm)."""
+    rows = [[{**body(400), "name": "T"}, {**body(1500), "name": "F"}] for _ in range(8)]
+    top = head_top(rows[0][0]["kp"])
+    z = 1.2
+    framing = ("C", 960, top - 0.15 * 1080 / z + 1080 / z / 2, z)  # 15 % of air
+
+    def sound(name):
+        shots = plan([(0, name), (2, "T-F")], 4)
+        framings = {name: framing, "T-F": framing}
+        alarms = shot_alarms(shots, framings, frames_of(*rows), ["T", "L", "F"])
+        return [a.message.split(" (")[0] for a in alarms if a.start == 0]
+
+    assert sound("Plan large (109.1)") == sound("large")
+    assert "L caché ou pas trouvé" in sound("Plan large (109.1)")
+    assert "trop d'air au-dessus des têtes" not in sound("Plan large (109.1)")
+    assert "trop d'air au-dessus des têtes" in sound("T-F (109.1)")
 
 
 def test_shot_alarms_neighbour_cut():

@@ -33,6 +33,7 @@ import math
 import os
 import subprocess
 import time
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
@@ -98,6 +99,17 @@ def combine_shifts(shifts, disagree: float = 1.5) -> tuple[np.ndarray, float]:
     return shift - np.median(shift, axis=0), float(bad.mean())
 
 
+def _keyframes(fps: str, every: float) -> list[str]:
+    """Options of ffmpeg for a complete picture (keyframe) at least every `every` seconds.
+
+    Examples
+    --------
+    >>> _keyframes("60000/1001", 0.5), _keyframes("25", 0.5), _keyframes("25", 0)
+    (['-g', '30'], ['-g', '12'], [])
+    """
+    return ["-g", str(max(1, round(float(Fraction(fps)) * every)))] if every else []
+
+
 def stabilize_video(
     src: str | os.PathLike,
     dst: str | os.PathLike,
@@ -106,6 +118,7 @@ def stabilize_video(
     crf: int = 16,
     size: tuple[int, int] = (1920, 1080),
     fps: str = "60000/1001",
+    keyframe_every: float = 0.5,
 ) -> dict:
     """Write a stabilized copy of a video (the sound copied unchanged; `src` untouched).
 
@@ -123,6 +136,8 @@ def stabilize_video(
         x264 quality of the copy (16: visually lossless).
     size, fps : tuple, str
         Picture size and frame rate of the video.
+    keyframe_every : float
+        See :func:`stabilize_handheld`.
 
     Returns
     -------
@@ -200,6 +215,7 @@ def stabilize_video(
             "medium",
             "-crf",
             str(crf),
+            *_keyframes(fps, keyframe_every),
             "-pix_fmt",
             "yuv420p",
             "-c:a",
@@ -568,6 +584,7 @@ def stabilize_handheld(
     motion: np.ndarray | None = None,
     mirror: bool = False,
     follow: float = 0.0,
+    keyframe_every: float = 0.5,
 ) -> dict:
     """Write a stabilized and cropped copy of a video held by hand (`src` untouched).
 
@@ -603,6 +620,11 @@ def stabilize_handheld(
         slow moves of the video (its path smoothed over `follow` s, Gaussian σ) and only the
         shakes are removed; it crops much less when the video drifts (a selfie). `frame` is
         then given in pictures of this smoothed camera (close to the original pictures).
+    keyframe_every : float
+        A complete picture at least every so many seconds, as cameras do: when one jumps to
+        a moment of the copy in Shotcut, everything since the last complete picture is
+        decoded first (x264 alone leaves up to 250 pictures, 4 s at 60 frames/s). 0: x264's
+        own choice.
 
     Returns
     -------
@@ -675,6 +697,7 @@ def stabilize_handheld(
             "medium",
             "-crf",
             str(crf),
+            *_keyframes(info["fps"], keyframe_every),
             "-pix_fmt",
             pix,
             *colour,

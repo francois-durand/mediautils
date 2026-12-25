@@ -126,6 +126,34 @@ def test_camera_motion(handheld):
         assert np.abs(got - expected).max() < 0.5, n
 
 
+def test_keyframes(handheld, tmp_path):
+    """A complete picture every half second (12 pictures at 25/s), or x264's own choice."""
+    found = []
+    for every in (0.5, 0):
+        dst = tmp_path / f"{every}.mp4"
+        stabilize_handheld(handheld, dst, smooth=0, keyframe_every=every)
+        flags = subprocess.run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "packet=flags",
+                "-of",
+                "csv=p=0",
+                str(dst),
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.split()
+        assert len(flags) == N
+        found.append(sum("K" in x for x in flags))
+    assert found == [3, 1]
+
+
 def test_stabilize_handheld(handheld, tmp_path):
     with pytest.raises(ValueError, match="out of picture"):
         stabilize_handheld(handheld, tmp_path / "x.mp4", frame=(0, 0, W), smooth=0)

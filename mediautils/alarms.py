@@ -560,6 +560,17 @@ def shot_alarms(
                     ),
                 )
             )
+        out = _left_out(name, order)
+        if out:
+            alarms.append(
+                Alarm(
+                    start,
+                    end,
+                    name,
+                    "plan",
+                    f"tout le monde sauf {out} : quelle raison précise ?",
+                )
+            )
         for (kind, msg), vs in found.items():
             once = kind == "sort" or (
                 kind == "tête"
@@ -646,6 +657,22 @@ def _iou(a, b):
     inter = iw * ih
     area = lambda r: (r[2] - r[0]) * (r[3] - r[1])  # noqa: E731
     return inter / (area(ra) + area(rb) - inter)
+
+
+def _left_out(name: str, order: list[str]) -> str | None:
+    """The only musician a shot leaves out, if there is one (from four musicians up): such a
+    shot seems to hide him, it needs a precise reason.
+
+    >>> order = ["Thomas", "Laetitia", "Fanfan", "Andrea", "Mathieu"]
+    >>> _left_out("Laetitia-Mathieu (24.4)", order), _left_out("Thomas-Andrea", order)
+    ('Thomas', 'Mathieu')
+    >>> _left_out("Laetitia-Andrea", order), _left_out("Plan large", order)
+    (None, None)
+    """
+    shown = intended(name, order)
+    if len(order) < 4 or len(shown) != len(order) - 1:
+        return None
+    return next(p for p in order if p not in shown)
 
 
 def _chain_alarms(shots, framings, order, th):
